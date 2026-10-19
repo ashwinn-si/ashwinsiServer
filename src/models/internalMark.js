@@ -28,6 +28,8 @@ const internalMarkSchema = new mongoose.Schema({
   timestamps: true
 })
 
+internalMarkSchema.index({ createdAt: 1 })
+
 const internalMarkCalCountModel = mongoose.model("internalMark", internalMarkSchema)
 
 module.exports = internalMarkCalCountModel

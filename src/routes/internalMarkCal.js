@@ -5,6 +5,7 @@ const internalMarkModel = require("../models/internalMark")
 
 const addMarkController = require("../controllers/internalMarkController/addMark")
 const dateController = require("./../controllers/internalMarkController/dateController")
+const rangeController = require("./../controllers/internalMarkController/rangeController")
 const backfillNewFields = require("../controllers/internalMarkController/backfillNewFields")
 
 const authRequest = require("./../middlewares/authRequest")
@@ -13,6 +14,7 @@ router.post("/addMark", addMarkController)
 router.post("/backfill/new-fields", backfillNewFields)
 
 router.get("/count/date", authRequest, dateController);
+router.get("/count/range", authRequest, rangeController);
 
 router.get("/getCount", authRequest, async (req, res) => {
   try {

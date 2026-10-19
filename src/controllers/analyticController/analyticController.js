@@ -1,5 +1,6 @@
 const analyticModel = require("./../../models/analyticsModel");
 const websiteModel = require("./../../models/websiteModel");
+const { multiDayRangeUtils } = require("./../../utils/dateRangeUtils");
 
 const addAnalyticDetails = async (req, res) => {
   try {
@@ -47,7 +48,7 @@ const getAnalyticDetails = async (req, res) => {
     if (date) {
       const startOfDay = new Date(date);
       const endOfDay = new Date(date);
-      endOfDay.setDate(endOfDay.getDate() + 1);
+      endOfDay.setUTCDate(endOfDay.getUTCDate() + 1);
 
       query.createdAt = {
         $gte: startOfDay,
@@ -61,7 +62,7 @@ const getAnalyticDetails = async (req, res) => {
       "website",
       "trafficType",
       "createdAt"
-    ]);
+    ]).lean();
 
     // Aggregate traffic types
     let trafficStats = {
@@ -75,7 +76,9 @@ const getAnalyticDetails = async (req, res) => {
     const processedData = analyticsData.map((element) => {
       // Count traffic types
       if (element.trafficType) {
-        trafficStats[element.trafficType] = (trafficStats[element.trafficType] || 0) + 1;
+        // The schema stores "linkedin"; the response key keeps its existing "linkdin" spelling
+        const key = element.trafficType === "linkedin" ? "linkdin" : element.trafficType;
+        trafficStats[key] = (trafficStats[key] || 0) + 1;
       }
       trafficStats.total += 1;
 
@@ -117,6 +120,63 @@ const getAnalyticDetails = async (req, res) => {
 }
 
 
+const getAnalyticRange = async (req, res) => {
+  try {
+    const { website, from, to } = req.query; // from/to expected format: YYYY-MM-DD
+
+    // Aggregation pipelines are not cast, so reject operator objects like website[$ne]=x
+    if (!website || typeof website !== "string") {
+      return res.status(400).json({ status: "error", message: "website is required" });
+    }
+
+    const range = multiDayRangeUtils(from, to);
+    if (range.error) {
+      return res.status(400).json({ status: "error", message: range.error });
+    }
+
+    const rows = await analyticModel.aggregate([
+      {
+        $match: {
+          website: website,
+          createdAt: { $gte: range.start, $lt: range.end }
+        }
+      },
+      {
+        $group: {
+          _id: {
+            day: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: "UTC" } },
+            trafficType: "$trafficType"
+          },
+          count: { $sum: 1 }
+        }
+      }
+    ]);
+
+    const statsByDay = new Map(range.days.map((date) => [
+      date,
+      { date, totalViews: 0, trafficBreakdown: { normal: 0, portfolio: 0, linkdin: 0 } }
+    ]));
+
+    rows.forEach(({ _id, count }) => {
+      const stats = statsByDay.get(_id.day);
+      stats.totalViews += count;
+      // The schema stores "linkedin"; the response key keeps its existing "linkdin" spelling
+      const key = _id.trafficType === "linkedin" ? "linkdin" : _id.trafficType;
+      if (key in stats.trafficBreakdown) {
+        stats.trafficBreakdown[key] += count;
+      }
+    });
+
+    res.status(200).json({
+      status: "success",
+      website: website,
+      data: range.days.map((date) => statsByDay.get(date))
+    });
+  } catch (err) {
+    res.status(500).json({ status: "error", message: "Internal server error" });
+  }
+}
+
 const deleteAnalyticRecord = async (req, res) => {
   try {
     const { id } = req.params;
@@ -132,7 +192,7 @@ const deleteAnalyticRecord = async (req, res) => {
 
 const getWebsites = async (req, res) => {
   try {
-    const websites = await websiteModel.find({}).sort({ createdAt: 1 });
+    const websites = await websiteModel.find({}).sort({ createdAt: 1 }).lean();
     res.status(200).json({ status: "success", data: websites });
   } catch (err) {
     res.status(500).json({ status: "error", message: "Internal server error" });
@@ -146,17 +206,15 @@ const addWebsite = async (req, res) => {
       return res.status(400).json({ status: "error", message: "Website name is required" });
     }
     
-    // Check if it already exists
-    const existing = await websiteModel.findOne({ name });
-    if (existing) {
-      return res.status(400).json({ status: "error", message: "Website already exists" });
-    }
-
+    // The unique index on name rejects duplicates, so no existence check is needed
     const newWebsite = new websiteModel({ name });
     await newWebsite.save();
     
     res.status(201).json({ status: "success", data: newWebsite });
   } catch (err) {
+    if (err.code === 11000) {
+      return res.status(400).json({ status: "error", message: "Website already exists" });
+    }
     res.status(500).json({ status: "error", message: "Internal server error" });
   }
 }
@@ -164,6 +222,7 @@ const addWebsite = async (req, res) => {
 module.exports = { 
   addAnalyticDetails, 
   getAnalyticDetails, 
+  getAnalyticRange,
   deleteAnalyticRecord,
   getWebsites,
   addWebsite

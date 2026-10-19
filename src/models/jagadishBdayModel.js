@@ -15,6 +15,8 @@ const jagadishBdaySchema = new mongoose.Schema({
   }
 })
 
+jagadishBdaySchema.index({ page: 1, createdAt: 1 })
+
 const jagadishBdayModel = mongoose.model("jagadishBdayModel", jagadishBdaySchema)
 
 module.exports = jagadishBdayModel

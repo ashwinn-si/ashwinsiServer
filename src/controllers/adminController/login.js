@@ -6,7 +6,7 @@ require("dotenv").config()
 const loginController = async(req, res) =>{
     try{
         const { username, password } = req.body;
-        const existingUser = await userModel.findOne({ username: username });
+        const existingUser = await userModel.findOne({ username: username }).select("password").lean();
         if (!existingUser) {
             res.status(301).json({ message: "Invalid Username !!" });
             return;

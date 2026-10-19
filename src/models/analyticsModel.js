@@ -13,6 +13,8 @@ const analyticsSchema = new mongoose.Schema({
   }
 })
 
+analyticsSchema.index({ website: 1, createdAt: 1 })
+
 const analyticModel = mongoose.model("analytics", analyticsSchema);
 
 module.exports = analyticModel;

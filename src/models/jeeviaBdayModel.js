@@ -7,6 +7,8 @@ const jeeviaBdaySchema = new mongoose.Schema({
   }
 })
 
+jeeviaBdaySchema.index({ createdAt: 1 })
+
 const jeeviaBdayModel = mongoose.model("jeeviaBdayModel", jeeviaBdaySchema)
 
 module.exports = jeeviaBdayModel
