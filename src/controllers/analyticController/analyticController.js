@@ -178,6 +178,153 @@ const getAnalyticRange = async (req, res) => {
   }
 }
 
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const IST_DATE = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric"
+});
+const IST_TIME = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+});
+
+const MAX_OVERVIEW_RECORDS = 1000;
+
+// One request for a website and ALL of its sub-pages over a date range:
+// site-wide hits (website=<name>), every sub-page (website=<name>_<slug>),
+// per-day series, traffic mix and, for a single day, hourly counts and the raw records.
+const getAnalyticOverview = async (req, res) => {
+  try {
+    const { website, from, to } = req.query;
+
+    // Aggregation pipelines are not cast, so reject operator objects like website[$ne]=x
+    if (!website || typeof website !== "string") {
+      return res.status(400).json({ status: "error", message: "website is required" });
+    }
+
+    const range = multiDayRangeUtils(from, to);
+    if (range.error) {
+      return res.status(400).json({ status: "error", message: range.error });
+    }
+
+    const siteDoc = await websiteModel.findOne({ name: website }).select("subPages").lean();
+    const registered = siteDoc?.subPages || [];
+
+    // Matches `<website>` and `<website>_<slug>` (slugs are a-z, 0-9 and -)
+    const match = {
+      website: { $regex: `^${escapeRegExp(website)}(_[a-z0-9-]+)?$` },
+      createdAt: { $gte: range.start, $lt: range.end }
+    };
+
+    const rows = await analyticModel.aggregate([
+      { $match: match },
+      {
+        $group: {
+          _id: {
+            website: "$website",
+            day: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: "UTC" } },
+            trafficType: "$trafficType"
+          },
+          count: { $sum: 1 }
+        }
+      }
+    ]);
+
+    const dayIndex = new Map(range.days.map((day, index) => [day, index]));
+    const emptyBucket = () => ({
+      views: 0,
+      // The schema stores "linkedin"; the response key keeps its existing "linkdin" spelling
+      breakdown: { normal: 0, portfolio: 0, linkdin: 0 },
+      daily: new Array(range.days.length).fill(0)
+    });
+
+    const site = emptyBucket();
+    const subPages = new Map(registered.map((slug) => [slug, { name: slug, registered: true, ...emptyBucket() }]));
+
+    rows.forEach(({ _id, count }) => {
+      let bucket = site;
+      if (_id.website !== website) {
+        const slug = _id.website.slice(website.length + 1);
+        if (!subPages.has(slug)) {
+          subPages.set(slug, { name: slug, registered: false, ...emptyBucket() });
+        }
+        bucket = subPages.get(slug);
+      }
+
+      bucket.views += count;
+      bucket.daily[dayIndex.get(_id.day)] += count;
+      const key = _id.trafficType === "linkedin" ? "linkdin" : _id.trafficType;
+      if (key in bucket.breakdown) {
+        bucket.breakdown[key] += count;
+      }
+    });
+
+    const subPageList = [...subPages.values()].sort(
+      (a, b) => b.views - a.views || a.name.localeCompare(b.name)
+    );
+
+    const totals = { views: site.views, breakdown: { ...site.breakdown } };
+    subPageList.forEach((page) => {
+      totals.views += page.views;
+      Object.keys(totals.breakdown).forEach((key) => {
+        totals.breakdown[key] += page.breakdown[key];
+      });
+    });
+
+    const response = {
+      status: "success",
+      website,
+      from,
+      to,
+      days: range.days,
+      site,
+      subPages: subPageList,
+      totals
+    };
+
+    // A single day also gets hourly counts (IST) and the raw records for cleanup
+    if (from === to) {
+      const [hourRows, records] = await Promise.all([
+        analyticModel.aggregate([
+          { $match: match },
+          {
+            $group: {
+              _id: {
+                hour: { $hour: { date: "$createdAt", timezone: "Asia/Kolkata" } },
+                isSite: { $eq: ["$website", website] }
+              },
+              count: { $sum: 1 }
+            }
+          }
+        ]),
+        analyticModel.find(match)
+          .select(["_id", "website", "trafficType", "createdAt"])
+          .sort({ createdAt: -1 })
+          .limit(MAX_OVERVIEW_RECORDS)
+          .lean()
+      ]);
+
+      const hourly = { site: new Array(24).fill(0), subPages: new Array(24).fill(0) };
+      hourRows.forEach(({ _id, count }) => {
+        hourly[_id.isSite ? "site" : "subPages"][_id.hour] += count;
+      });
+
+      response.hourly = hourly;
+      response.records = records.map((record) => ({
+        _id: record._id,
+        website: record.website,
+        trafficType: record.trafficType,
+        date: IST_DATE.format(record.createdAt),
+        time: IST_TIME.format(record.createdAt)
+      }));
+      response.recordsTruncated = totals.views > records.length;
+    }
+
+    res.status(200).json(response);
+  } catch (err) {
+    res.status(500).json({ status: "error", message: "Internal server error" });
+  }
+}
+
 const deleteAnalyticRecord = async (req, res) => {
   try {
     const { id } = req.params;
@@ -269,6 +416,7 @@ const addSubPages = async (req, res) => {
 }
 
 module.exports = {
+  getAnalyticOverview,
   addSubPages,
   addAnalyticDetails,
   getAnalyticDetails, 
