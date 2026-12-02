@@ -8,7 +8,8 @@ const {
   getAnalyticRange,
   deleteAnalyticRecord,
   getWebsites,
-  addWebsite
+  addWebsite,
+  addSubPages
 } = require("./../controllers/analyticController/analyticController")
 
 router.get("/add-analytics", addAnalyticDetails)
@@ -18,5 +19,6 @@ router.delete("/delete-analytics/:id", authRequest, deleteAnalyticRecord)
 
 router.get("/websites", getWebsites)
 router.post("/websites", authRequest, addWebsite)
+router.post("/websites/:id/sub-pages", authRequest, addSubPages)
 
 module.exports = router;

@@ -1,3 +1,4 @@
+const mongoose = require("mongoose");
 const analyticModel = require("./../../models/analyticsModel");
 const websiteModel = require("./../../models/websiteModel");
 const { multiDayRangeUtils } = require("./../../utils/dateRangeUtils");
@@ -199,15 +200,33 @@ const getWebsites = async (req, res) => {
   }
 }
 
+const SUB_PAGE_SLUG = /^[a-z0-9-]+$/;
+
+// Returns a de-duplicated array of lowercase slugs, or null when the input is invalid
+const normalizeSubPages = (input) => {
+  if (input === undefined) return [];
+  if (!Array.isArray(input)) return null;
+  const slugs = [...new Set(input.map((s) => String(s).trim().toLowerCase()))];
+  return slugs.every((s) => SUB_PAGE_SLUG.test(s)) ? slugs : null;
+};
+
 const addWebsite = async (req, res) => {
   try {
     const { name } = req.body;
     if (!name) {
       return res.status(400).json({ status: "error", message: "Website name is required" });
     }
-    
+
+    const subPages = normalizeSubPages(req.body.subPages);
+    if (!subPages) {
+      return res.status(400).json({
+        status: "error",
+        message: "subPages must be a list of slugs using only a-z, 0-9 and -"
+      });
+    }
+
     // The unique index on name rejects duplicates, so no existence check is needed
-    const newWebsite = new websiteModel({ name });
+    const newWebsite = new websiteModel({ name, subPages });
     await newWebsite.save();
     
     res.status(201).json({ status: "success", data: newWebsite });
@@ -219,8 +238,39 @@ const addWebsite = async (req, res) => {
   }
 }
 
-module.exports = { 
-  addAnalyticDetails, 
+const addSubPages = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ status: "error", message: "Invalid website id" });
+    }
+
+    const subPages = normalizeSubPages(req.body.subPages);
+    if (!subPages || subPages.length === 0) {
+      return res.status(400).json({
+        status: "error",
+        message: "subPages must be a non-empty list of slugs using only a-z, 0-9 and -"
+      });
+    }
+
+    const website = await websiteModel.findByIdAndUpdate(
+      id,
+      { $addToSet: { subPages: { $each: subPages } } },
+      { new: true }
+    ).lean();
+    if (!website) {
+      return res.status(404).json({ status: "error", message: "Website not found" });
+    }
+
+    res.status(200).json({ status: "success", data: website });
+  } catch (err) {
+    res.status(500).json({ status: "error", message: "Internal server error" });
+  }
+}
+
+module.exports = {
+  addSubPages,
+  addAnalyticDetails,
   getAnalyticDetails, 
   getAnalyticRange,
   deleteAnalyticRecord,
