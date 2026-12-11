@@ -25,6 +25,9 @@ const PORT = parseInt(process.env.PORT) || 5001;
 let superAdminSettings;
 try {
   superAdminSettings = settingsFromEnv();
+  if (!superAdminSettings) {
+    console.warn("Super-admin sign-in is disabled: set SUPER_ADMIN_WEB_ORIGIN, SUPER_ADMIN_JWT_ISSUER and SUPER_ADMIN_JWT_PRIVATE_KEY. Requests to /api/super-admin return 503.");
+  }
 } catch (error) {
   console.error("Super-admin sign-in is unavailable:", error.message);
 }
