@@ -16,8 +16,20 @@ const internalRoute = require("./src/routes/internalMarkCal")
 const gpaCgpaCal = require("./src/routes/gpaCgpaCal")
 const bdayRoute = require("./src/routes/bday")
 const websiteRouter = require("./src/routes/analytics")
+const createSuperAdminRouter = require("./src/superAdmin/router");
+const { API_PATH, settingsFromEnv } = require("./src/superAdmin/config");
+const { ensureSuperAdmin } = require("./src/superAdmin/bootstrap");
 
 const PORT = parseInt(process.env.PORT) || 5001;
+
+let superAdminSettings;
+try {
+  superAdminSettings = settingsFromEnv();
+} catch (error) {
+  console.error("Super-admin sign-in is unavailable:", error.message);
+}
+app.use(API_PATH, createSuperAdminRouter(superAdminSettings));
+
 app.use(morgan("dev"))
 app.use(express.json());
 const allowedOrigins = [
@@ -76,7 +88,14 @@ app.use("/gpa-cgpa-cal", gpaCgpaCal);
 app.use("/bday", bdayRoute)
 app.use("/website", websiteRouter)
 
-dbConnect();
+dbConnect().then(async () => {
+  try {
+    const result = await ensureSuperAdmin();
+    if (result === "created") console.log("Created the default super admin from SUPER_ADMIN_BOOTSTRAP_EMAIL.");
+  } catch (error) {
+    console.error("Default super admin was not created:", error.message);
+  }
+});
 app.listen(PORT, () => {
   console.log(`Server is running on port ${PORT}`);
 });

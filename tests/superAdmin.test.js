@@ -1,0 +1,216 @@
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const { createHash, generateKeyPairSync } = require("node:crypto");
+const { once } = require("node:events");
+const { mkdtemp, rm } = require("node:fs/promises");
+const { createServer } = require("node:net");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { setTimeout: delay } = require("node:timers/promises");
+const { test } = require("node:test");
+const bcrypt = require("bcrypt");
+const express = require("express");
+const jwt = require("jsonwebtoken");
+const mongoose = require("mongoose");
+const createSuperAdminRouter = require("../src/superAdmin/router");
+const { Account, Session, LoginWindow } = require("../src/superAdmin/models");
+const { API_PATH, COOKIE, settingsFromEnv } = require("../src/superAdmin/config");
+
+const origin = "http://localhost:5173";
+const issuer = "urn:admin-controller:test";
+const password = "fixture-only-password";
+const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const settings = settingsFromEnv({
+    SUPER_ADMIN_WEB_ORIGIN: origin,
+    SUPER_ADMIN_JWT_ISSUER: issuer,
+    SUPER_ADMIN_JWT_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).replace(/\n/g, "\\n")
+});
+
+test("central auth validates its settings and refuses partial and insecure production settings", () => {
+    assert.equal(settingsFromEnv({}), null);
+    assert.throws(() => settingsFromEnv({ SUPER_ADMIN_WEB_ORIGIN: origin }), /all three/);
+    assert.throws(() => settingsFromEnv({
+        NODE_ENV: "production",
+        SUPER_ADMIN_WEB_ORIGIN: origin,
+        SUPER_ADMIN_JWT_ISSUER: issuer,
+        SUPER_ADMIN_JWT_PRIVATE_KEY: "not a key"
+    }), /HTTPS origin/);
+    assert.throws(() => settingsFromEnv({
+        SUPER_ADMIN_WEB_ORIGIN: "https://admin.example.test",
+        SUPER_ADMIN_JWT_ISSUER: issuer,
+        SUPER_ADMIN_JWT_PRIVATE_KEY: "not a key"
+    }), /valid PEM/);
+});
+
+async function isolatedMongo(t) {
+    const dbpath = await mkdtemp(join(tmpdir(), "personalserver-admin-test-"));
+    const probe = createServer();
+    probe.listen(0, "127.0.0.1");
+    await once(probe, "listening");
+    const { port } = probe.address();
+    await new Promise(resolve => probe.close(resolve));
+
+    const process = spawn("mongod", [
+        "--dbpath", dbpath, "--bind_ip", "127.0.0.1", "--port", String(port), "--logpath", join(dbpath, "mongod.log")
+    ], { stdio: "ignore" });
+    let spawnFailure;
+    process.once("error", (error) => { spawnFailure = error; });
+    t.after(async () => {
+        await mongoose.disconnect();
+        if (process.pid && process.exitCode === null && process.signalCode === null) {
+            const stopped = once(process, "exit");
+            process.kill("SIGTERM");
+            await stopped;
+        }
+        await rm(dbpath, { recursive: true, force: true });
+    });
+
+    for (let attempt = 0; attempt < 12; attempt++) {
+        if (spawnFailure || process.exitCode !== null) throw spawnFailure || new Error("Test MongoDB exited before startup.");
+        try {
+            await mongoose.connect(`mongodb://127.0.0.1:${port}/super_admin_test`, { serverSelectionTimeoutMS: 500 });
+            await Promise.all([Account.init(), Session.init(), LoginWindow.init()]);
+            return;
+        } catch (error) {
+            if (attempt === 11) throw error;
+            await delay(50);
+        }
+    }
+}
+
+test("central session, scoped signing, grants, revocation, and origin controls", { timeout: 30000 }, async (t) => {
+    await isolatedMongo(t);
+    const superAdmin = await Account.create({
+        email: "owner@example.test",
+        passwordHash: await bcrypt.hash(password, 12),
+        role: "super_admin"
+    });
+    const app = express().set("trust proxy", 1);
+    app.use(API_PATH, createSuperAdminRouter(settings));
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const base = `http://127.0.0.1:${server.address().port}${API_PATH}`;
+
+    function request(path, { method = "GET", browserOrigin = origin, cookie, body, headers } = {}) {
+        return fetch(`${base}${path}`, {
+            method,
+            headers: {
+                ...(browserOrigin && { Origin: browserOrigin }),
+                ...(cookie && { Cookie: cookie }),
+                ...(body && { "Content-Type": "application/json" }),
+                ...headers
+            },
+            body: body && JSON.stringify(body)
+        });
+    }
+
+    assert.equal((await request("/auth/token", { method: "POST", body: { product: "solve-stack" } })).status, 401);
+    assert.equal((await request("/auth/login", { method: "POST", browserOrigin: "http://evil.example.test", body: {} })).status, 403);
+    assert.equal((await request("/auth/login", { method: "POST", browserOrigin: "", body: {} })).status, 403);
+    const preflight = await request("/auth/login", {
+        method: "OPTIONS", headers: { "Access-Control-Request-Method": "POST" }
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), origin);
+
+    const bad = await request("/auth/login", {
+        method: "POST", body: { email: "owner@example.test", password: "incorrect" }
+    });
+    assert.equal(bad.status, 401);
+    assert.equal(bad.headers.get("set-cookie"), null);
+
+    function login(email) {
+        return request("/auth/login", { method: "POST", body: { email, password } });
+    }
+    const signedIn = await login(" Owner@Example.Test ");
+    assert.equal(signedIn.status, 200);
+    assert.equal(signedIn.headers.get("access-control-allow-credentials"), "true");
+    assert.equal(signedIn.headers.get("cache-control"), "no-store");
+    const ownerSetCookie = signedIn.headers.get("set-cookie");
+    assert.match(ownerSetCookie, /HttpOnly/);
+    assert.match(ownerSetCookie, /SameSite=Lax/);
+    assert.match(ownerSetCookie, /Path=\/api\/super-admin/);
+    const ownerCookie = ownerSetCookie.split(";")[0];
+    const opaque = ownerCookie.slice(COOKIE.length + 1);
+    assert.equal(await Session.exists({ _id: opaque }), null);
+    assert.ok(await Session.exists({ _id: createHash("sha256").update(opaque).digest("hex") }));
+
+    const { data: { account } } = await signedIn.json();
+    assert.deepEqual(account, {
+        id: String(superAdmin._id), email: "owner@example.test", role: "super_admin", products: ["solve-stack", "gpa-cgpa"]
+    });
+    assert.equal((await request("/auth/me", { cookie: ownerCookie })).status, 200);
+    assert.equal((await request("/auth/token", {
+        method: "POST", cookie: ownerCookie, body: { product: "other-product" }
+    })).status, 400);
+    const grantedToken = await request("/auth/token", {
+        method: "POST", cookie: ownerCookie, body: { product: "solve-stack" }
+    });
+    const { data: { accessToken } } = await grantedToken.json();
+    const claims = jwt.verify(accessToken, publicKey, {
+        algorithms: ["RS256"], issuer, audience: "solve-stack", subject: String(superAdmin._id)
+    });
+    assert.deepEqual(claims.permissions, ["solve-stack:read", "solve-stack:write"]);
+    assert.equal(claims.exp - claims.iat, 300);
+
+    const gpaToken = await request("/auth/token", {
+        method: "POST", cookie: ownerCookie, body: { product: "gpa-cgpa" }
+    });
+    const gpaClaims = jwt.verify((await gpaToken.json()).data.accessToken, publicKey, {
+        algorithms: ["RS256"], issuer, audience: "gpa-cgpa"
+    });
+    assert.deepEqual(gpaClaims.permissions, ["gpa-cgpa:read", "gpa-cgpa:write"]);
+
+    const admins = "/products/solve-stack/admins";
+    const added = await request(admins, {
+        method: "POST", cookie: ownerCookie, body: { email: "worker@example.test", password }
+    });
+    assert.equal(added.status, 201);
+    const { data: { id } } = await added.json();
+    const search = await request(`${admins}?page=1&limit=1&email=worker`, { cookie: ownerCookie });
+    assert.deepEqual((await search.json()).data, { admins: [{ id, email: "worker@example.test" }], total: 1 });
+    const literalSearch = await request(`${admins}?email=.*`, { cookie: ownerCookie });
+    assert.deepEqual((await literalSearch.json()).data, { admins: [], total: 0 });
+
+    const grantedAgain = await request(admins, {
+        method: "POST", cookie: ownerCookie, body: { email: "worker@example.test", password: "not-the-workers-password" }
+    });
+    assert.equal(grantedAgain.status, 200);
+    const worker = await login("worker@example.test");
+    assert.equal(worker.status, 200);
+    const workerCookie = worker.headers.get("set-cookie").split(";")[0];
+    assert.equal((await request(admins, { cookie: workerCookie })).status, 403);
+    assert.equal((await request("/auth/token", {
+        method: "POST", cookie: workerCookie, body: { product: "gpa-cgpa" }
+    })).status, 403);
+    assert.equal((await request("/auth/token", {
+        method: "POST", cookie: workerCookie, body: { product: "solve-stack" }
+    })).status, 200);
+
+    await Account.updateOne({ _id: id }, { $addToSet: { products: "another-product" } });
+    assert.equal((await request(`${admins}/${id}`, { method: "DELETE", cookie: ownerCookie })).status, 204);
+    const workerSession = await request("/auth/me", { cookie: workerCookie });
+    assert.deepEqual((await workerSession.json()).data.account.products, ["another-product"]);
+    assert.equal((await request("/auth/token", {
+        method: "POST", cookie: workerCookie, body: { product: "solve-stack" }
+    })).status, 403);
+
+    const signedOut = await request("/auth/logout", { method: "POST", cookie: ownerCookie });
+    assert.equal(signedOut.status, 204);
+    assert.equal((await request("/auth/me", { cookie: ownerCookie })).status, 401);
+    await Session.updateMany({ accountId: id }, { expiresAt: new Date(0) });
+    assert.equal((await request("/auth/me", { cookie: workerCookie })).status, 401);
+
+    for (let i = 0; i < 20; i++) {
+        const response = await request("/auth/login", {
+            method: "POST", headers: { "X-Forwarded-For": "192.0.2.11" }, body: {}
+        });
+        assert.equal(response.status, 400);
+    }
+    const limited = await request("/auth/login", {
+        method: "POST", headers: { "X-Forwarded-For": "192.0.2.11" }, body: {}
+    });
+    assert.equal(limited.status, 429);
+    assert.ok(Number(limited.headers.get("retry-after")) > 0);
+});

@@ -1,0 +1,55 @@
+const { createPrivateKey } = require("node:crypto");
+
+const API_PATH = "/api/super-admin";
+const PRODUCT = "solve-stack";
+// Products that may be issued a token. Only PRODUCT has delegated admin grants;
+// the others are reachable by a super admin alone.
+const PRODUCTS = Object.freeze([PRODUCT, "gpa-cgpa"]);
+const SUPER_ADMIN = "super_admin";
+const PRODUCT_ADMIN = "product_admin";
+const permissionsFor = (product) => [`${product}:read`, `${product}:write`];
+const COOKIE = "super_admin_session";
+const SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
+const TOKEN_LIFETIME_SECONDS = 300;
+
+function settingsFromEnv(env = process.env) {
+    const configured = ["SUPER_ADMIN_WEB_ORIGIN", "SUPER_ADMIN_JWT_ISSUER", "SUPER_ADMIN_JWT_PRIVATE_KEY"];
+    if (configured.every(name => !env[name])) return null;
+    if (configured.some(name => !env[name]?.trim())) {
+        throw new Error("Configure all three SUPER_ADMIN settings together.");
+    }
+
+    let origin;
+    try {
+        origin = new URL(env.SUPER_ADMIN_WEB_ORIGIN);
+    } catch {
+        throw new Error("SUPER_ADMIN_WEB_ORIGIN must be a valid origin.");
+    }
+    const production = env.NODE_ENV === "production";
+    const localHttp = origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
+    if (origin.origin !== env.SUPER_ADMIN_WEB_ORIGIN || (origin.protocol !== "https:" && (production || !localHttp))) {
+        throw new Error("SUPER_ADMIN_WEB_ORIGIN must be an exact HTTPS origin or a local development origin.");
+    }
+
+    let privateKey;
+    try {
+        privateKey = createPrivateKey(env.SUPER_ADMIN_JWT_PRIVATE_KEY.replace(/\\n/g, "\n"));
+    } catch {
+        throw new Error("SUPER_ADMIN_JWT_PRIVATE_KEY must be a valid PEM private key.");
+    }
+    if (privateKey.asymmetricKeyType !== "rsa" || privateKey.asymmetricKeyDetails.modulusLength < 2048) {
+        throw new Error("SUPER_ADMIN_JWT_PRIVATE_KEY must be an RSA private key of at least 2048 bits.");
+    }
+
+    return {
+        issuer: env.SUPER_ADMIN_JWT_ISSUER.trim(),
+        privateKey,
+        origin: origin.origin,
+        cookie: { httpOnly: true, secure: origin.protocol === "https:", sameSite: "lax", path: API_PATH }
+    };
+}
+
+module.exports = {
+    API_PATH, PRODUCT, PRODUCTS, SUPER_ADMIN, PRODUCT_ADMIN, permissionsFor, COOKIE,
+    SESSION_LIFETIME_MS, TOKEN_LIFETIME_SECONDS, settingsFromEnv
+};

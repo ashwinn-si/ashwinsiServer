@@ -5,7 +5,9 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "start": "nodemon server.js",
-    "serial": "node scripts/serial.js"
+    "serial": "node scripts/serial.js",
+    "super-admin:bootstrap": "node scripts/bootstrapSuperAdmin.js",
+    "test:super-admin": "node --test tests/superAdmin.test.js"
   },
   "author": "",
   "license": "ISC",

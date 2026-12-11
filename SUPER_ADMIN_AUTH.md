@@ -1,0 +1,60 @@
+# Central super-admin sign-in
+
+Admin Controller uses the personal server as its identity and session service. SolveStack continues to serve dashboard data and product operations directly. The existing personal-server `/admin/login` and Portfolio routes use a separate session.
+
+## Configure the rollout
+
+Use Node.js 22, version 22.12 or newer. The existing personal-server JWT dependencies require Node APIs available in Node 22.
+
+| Environment variable | Value |
+| --- | --- |
+| `MONGODB_URL` | Personal server's MongoDB connection |
+| `SUPER_ADMIN_WEB_ORIGIN` | Exact browser origin of Admin Controller, such as `https://admin.example.test`. Use this same origin in SolveStack's API CORS configuration. |
+| `SUPER_ADMIN_JWT_ISSUER` | A stable issuer identifier agreed with SolveStack. Verification uses an exact string match. |
+| `SUPER_ADMIN_JWT_PRIVATE_KEY` | Personal-server-only RSA private key in PEM format. Multiline PEM and escaped newline PEM are supported. |
+
+Generate a dedicated key pair. Keep the private PEM out of both product environment variables and frontend builds.
+
+```sh
+umask 077
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out super-admin-private.pem
+openssl pkey -in super-admin-private.pem -pubout -out super-admin-public.pem
+```
+
+Give SolveStack the public PEM and the same issuer. Configure the frontend's `VITE_SUPER_ADMIN_API_BASE_URL` with the personal-server URL ending in `/api/super-admin`. In production serve the admin portal and personal-server API from the same HTTPS site, such as sibling subdomains under one registrable domain. This allows the host-only, SameSite=Lax session cookie on credentialed requests. Port differences are supported for localhost development. Use the same hostname locally for both.
+
+The server creates the first central super admin on startup. Set `SUPER_ADMIN_BOOTSTRAP_EMAIL` and `SUPER_ADMIN_BOOTSTRAP_PASSWORD` (12 to 72 bytes) in the server environment. If that account does not exist, it is created. If it exists, its password is kept, so changing the variable later does not reset the password. To rotate the password, change it in the database or remove the account and restart. You can remove the password variable once the account exists.
+
+To create it by hand instead, set `SUPER_ADMIN_BOOTSTRAP_EMAIL` and `SUPER_ADMIN_BOOTSTRAP_PASSWORD` in the command's secret environment alongside `MONGODB_URL`, then run:
+
+```sh
+npm run super-admin:bootstrap
+```
+
+Remove those bootstrap credentials from the environment afterwards. The script preserves an existing super admin's password. New passwords must be at least 12 characters and at most 72 UTF-8 bytes.
+
+## Central API
+
+All paths below start with `/api/super-admin`. The browser sends credentials on requests to this API. All writes require the configured browser Origin.
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /auth/login` | Verify email and password, set a 12-hour session cookie, and return the account and product grants |
+| `GET /auth/me` | Return the account and current grants for an active session |
+| `POST /auth/token` | Accept `{ "product": "solve-stack" }` or `{ "product": "gpa-cgpa" }` and return a signed access token for that product |
+| `POST /auth/logout` | End the central session and clear the cookie |
+| `GET /products/solve-stack/admins` | List SolveStack-specific grants for a central super admin, with `page`, `limit`, and literal `email` search |
+| `POST /products/solve-stack/admins` | Grant SolveStack access to the requested email. For a new account provide a password. Existing accounts keep their passwords. |
+| `DELETE /products/solve-stack/admins/:id` | Remove the SolveStack grant from that account |
+
+A central super admin always has SolveStack access and can manage its grants. A product admin can access SolveStack business operations when granted access. Tokens are signed with RS256 and include the issuer, central account ID, audience `solve-stack`, and read/write permissions. A product token lasts at most five minutes, including after session sign-out or grant removal. Grant removal takes effect immediately for new token issuance. Product APIs enforce these permissions when they verify the token.
+
+Before switching SolveStack's backend, compare the legacy roster against the intended central access list. Create accounts and grants using the central SolveStack Admins screen. Provision credentials for new accounts through your existing secure channel. Verify affected administrators can access the central portal before retiring the legacy sign-in. The portal does not copy legacy password hashes. Give users who need only SolveStack a product grant.
+
+## GPA/CGPA calculator
+
+Give the GPA backend the same public PEM and issuer as `SUPER_ADMIN_JWT_PUBLIC_KEY` and `SUPER_ADMIN_JWT_ISSUER`. Only a central super admin can obtain a `gpa-cgpa` token. The GPA backend keeps accepting its own admin logins until they are retired.
+
+## Verify locally
+
+Run `npm run test:super-admin` with Node.js 22 and `mongod` on PATH. The suite starts its own loopback MongoDB process in a temporary directory. It exercises login, session storage, CORS/Origin checks, signed claims, grant and revocation behavior, expiry, and rate limiting.
