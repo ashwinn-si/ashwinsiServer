@@ -26,6 +26,22 @@ const settings = settingsFromEnv({
     SUPER_ADMIN_JWT_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).replace(/\n/g, "\\n")
 });
 
+test("the session cookie path can follow a proxy prefix and rejects unsafe values", () => {
+    const env = {
+        SUPER_ADMIN_WEB_ORIGIN: origin,
+        SUPER_ADMIN_JWT_ISSUER: issuer,
+        SUPER_ADMIN_JWT_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" })
+    };
+    assert.equal(settingsFromEnv(env).cookie.path, API_PATH);
+    assert.equal(
+        settingsFromEnv({ ...env, SUPER_ADMIN_COOKIE_PATH: "/personal-server/api/super-admin" }).cookie.path,
+        "/personal-server/api/super-admin"
+    );
+    for (const bad of ["/other", "api/super-admin", "/x/api/super-admin; Domain=evil.test"]) {
+        assert.throws(() => settingsFromEnv({ ...env, SUPER_ADMIN_COOKIE_PATH: bad }), /SUPER_ADMIN_COOKIE_PATH/);
+    }
+});
+
 test("central auth validates its settings and refuses partial and insecure production settings", () => {
     assert.equal(settingsFromEnv({}), null);
     assert.throws(() => settingsFromEnv({ SUPER_ADMIN_WEB_ORIGIN: origin }), /all three/);

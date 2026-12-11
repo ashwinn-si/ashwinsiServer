@@ -41,11 +41,18 @@ function settingsFromEnv(env = process.env) {
         throw new Error("SUPER_ADMIN_JWT_PRIVATE_KEY must be an RSA private key of at least 2048 bits.");
     }
 
+    // Behind a reverse proxy that adds a prefix (for example /personal-server), the browser
+    // sees a longer path than this app does, and the cookie must be scoped to that path.
+    const cookiePath = env.SUPER_ADMIN_COOKIE_PATH?.trim() || API_PATH;
+    if (!/^\/[A-Za-z0-9._~/-]*$/u.test(cookiePath) || !cookiePath.endsWith(API_PATH)) {
+        throw new Error(`SUPER_ADMIN_COOKIE_PATH must be the public path of ${API_PATH}, such as /prefix${API_PATH}.`);
+    }
+
     return {
         issuer: env.SUPER_ADMIN_JWT_ISSUER.trim(),
         privateKey,
         origin: origin.origin,
-        cookie: { httpOnly: true, secure: origin.protocol === "https:", sameSite: "lax", path: API_PATH }
+        cookie: { httpOnly: true, secure: origin.protocol === "https:", sameSite: "lax", path: cookiePath }
     };
 }
 

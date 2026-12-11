@@ -11,6 +11,7 @@ Use Node.js 22, version 22.12 or newer. The existing personal-server JWT depende
 | `MONGODB_URL` | Personal server's MongoDB connection |
 | `SUPER_ADMIN_WEB_ORIGIN` | Exact browser origin of Admin Controller, such as `https://admin.example.test`. Use this same origin in SolveStack's API CORS configuration. |
 | `SUPER_ADMIN_JWT_ISSUER` | A stable issuer identifier agreed with SolveStack. Verification uses an exact string match. |
+| `SUPER_ADMIN_COOKIE_PATH` | Optional. Set it when a reverse proxy adds a path prefix, to the full public path, such as `/personal-server/api/super-admin`. Without it the browser drops the session cookie and `/auth/token` returns 401. |
 | `SUPER_ADMIN_JWT_PRIVATE_KEY` | Personal-server-only RSA private key in PEM format. Multiline PEM and escaped newline PEM are supported. |
 
 Generate a dedicated key pair. Keep the private PEM out of both product environment variables and frontend builds.
