@@ -154,7 +154,7 @@ test("central session, scoped signing, grants, revocation, and origin controls",
 
     const { data: { account } } = await signedIn.json();
     assert.deepEqual(account, {
-        id: String(superAdmin._id), email: "owner@example.test", role: "super_admin", products: ["solve-stack", "gpa-cgpa"]
+        id: String(superAdmin._id), email: "owner@example.test", role: "super_admin", products: ["solve-stack", "gpa-cgpa", "nammakadai"]
     });
     assert.equal((await request("/auth/me", { cookie: ownerCookie })).status, 200);
     assert.equal((await request("/auth/token", {
