@@ -1,7 +1,7 @@
 const express = require("express");
 const { jagadishBdayController, jagadishBdayCountController, jagadishBdayDateController, jagadishBdayRangeController } = require("../controllers/bdayController/jagadishbdayController");
 const { jeeviaBdayController, jeeviaBdayDateController, jeeviaBdayCountController, jeeviaBdayRangeController } = require("../controllers/bdayController/jeeviaBdayController");
-const authRequest = require("./../middlewares/authRequest")
+const authAdmin = require("./../middlewares/authAdmin")
 const router = express.Router()
 
 
@@ -9,16 +9,16 @@ router.get("/jagadish-bday", jagadishBdayController)
 
 router.get("/jeevia-bday", jeeviaBdayController)
 
-router.get("/jimmy/count/date", authRequest, jagadishBdayDateController)
+router.get("/jimmy/count/date", authAdmin, jagadishBdayDateController)
 
-router.get("/jimmy/count/range", authRequest, jagadishBdayRangeController)
+router.get("/jimmy/count/range", authAdmin, jagadishBdayRangeController)
 
-router.get("/jimmy/count", authRequest, jagadishBdayCountController)
+router.get("/jimmy/count", authAdmin, jagadishBdayCountController)
 
-router.get("/jeevia/count/date", authRequest, jeeviaBdayDateController)
+router.get("/jeevia/count/date", authAdmin, jeeviaBdayDateController)
 
-router.get("/jeevia/count/range", authRequest, jeeviaBdayRangeController)
+router.get("/jeevia/count/range", authAdmin, jeeviaBdayRangeController)
 
-router.get("/jeevia/count", authRequest, jeeviaBdayCountController)
+router.get("/jeevia/count", authAdmin, jeeviaBdayCountController)
 
 module.exports = router;

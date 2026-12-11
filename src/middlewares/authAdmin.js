@@ -1,0 +1,65 @@
+const { createPublicKey } = require("node:crypto");
+const jwt = require("jsonwebtoken");
+const authRequest = require("./authRequest");
+const { TOKEN_LIFETIME_SECONDS } = require("../superAdmin/config");
+
+const PRODUCT = "portfolio";
+const READ_METHODS = new Set(["GET", "HEAD"]);
+
+// Set once at startup from the same settings object the central sign-in router uses.
+let central = null;
+
+/**
+ * Lets the Portfolio admin routes verify central tokens. The server only holds the
+ * private key, so the public half is derived from it. Pass null to disable.
+ */
+function configureCentralAuth(settings) {
+    central = settings ? { issuer: settings.issuer, publicKey: createPublicKey(settings.privateKey) } : null;
+}
+
+function unauthorized(res, message) {
+    return res.status(401).json({ message });
+}
+
+/**
+ * Accepts either a central access token (Authorization: Bearer, audience "portfolio")
+ * or, when no bearer token is sent, the legacy /admin/login cookie.
+ *
+ * Nothing downstream reads req.user; req.admin records who was let in:
+ *   { type: "legacy" } or { type: "central", id: <account id>, permissions: [...] }
+ */
+function authAdmin(req, res, next) {
+    const header = req.get("Authorization");
+    if (header === undefined) {
+        return authRequest(req, res, () => {
+            req.admin = { type: "legacy" };
+            next();
+        });
+    }
+
+    const token = /^Bearer ([A-Za-z0-9._~+/=-]+)$/u.exec(header)?.[1];
+    if (!token || !central) return unauthorized(res, "Unauthorized: Invalid token");
+
+    let claims;
+    try {
+        claims = jwt.verify(token, central.publicKey, {
+            algorithms: ["RS256"],
+            issuer: central.issuer,
+            audience: PRODUCT,
+            maxAge: `${TOKEN_LIFETIME_SECONDS}s`
+        });
+    } catch {
+        return unauthorized(res, "Unauthorized: Invalid token");
+    }
+
+    const needed = `${PRODUCT}:${READ_METHODS.has(req.method) ? "read" : "write"}`;
+    if (!Array.isArray(claims.permissions) || !claims.permissions.includes(needed) || typeof claims.sub !== "string") {
+        return res.status(403).json({ message: "Forbidden: Missing permission" });
+    }
+
+    req.admin = { type: "central", id: claims.sub, permissions: claims.permissions };
+    next();
+}
+
+module.exports = authAdmin;
+module.exports.configureCentralAuth = configureCentralAuth;

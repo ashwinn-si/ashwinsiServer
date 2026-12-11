@@ -1,6 +1,6 @@
 # Central super-admin sign-in
 
-Admin Controller uses the personal server as its identity and session service. SolveStack continues to serve dashboard data and product operations directly. The existing personal-server `/admin/login` and Portfolio routes use a separate session.
+Admin Controller uses the personal server as its identity and session service. SolveStack continues to serve dashboard data and product operations directly. The legacy personal-server `/admin/login` uses a separate session and keeps working next to the central tokens (see "Portfolio admin").
 
 ## Configure the rollout
 
@@ -42,7 +42,7 @@ All paths below start with `/api/super-admin`. The browser sends credentials on 
 | --- | --- |
 | `POST /auth/login` | Verify email and password, set a 12-hour session cookie, and return the account and product grants |
 | `GET /auth/me` | Return the account and current grants for an active session |
-| `POST /auth/token` | Accept `{ "product": "solve-stack" }` or `{ "product": "gpa-cgpa" }` and return a signed access token for that product |
+| `POST /auth/token` | Accept `{ "product": "<id>" }` for `solve-stack`, `gpa-cgpa`, `nammakadai` or `portfolio` and return a signed access token for that product |
 | `POST /auth/logout` | End the central session and clear the cookie |
 | `GET /products/solve-stack/admins` | List SolveStack-specific grants for a central super admin, with `page`, `limit`, and literal `email` search |
 | `POST /products/solve-stack/admins` | Grant SolveStack access to the requested email. For a new account provide a password. Existing accounts keep their passwords. |
@@ -56,6 +56,21 @@ Before switching SolveStack's backend, compare the legacy roster against the int
 
 Give the GPA backend the same public PEM and issuer as `SUPER_ADMIN_JWT_PUBLIC_KEY` and `SUPER_ADMIN_JWT_ISSUER`. Only a central super admin can obtain a `gpa-cgpa` token. The GPA backend keeps accepting its own admin logins until they are retired.
 
+## Portfolio admin
+
+The Portfolio admin screens in Admin Controller call the personal server's own endpoints with a central token (audience `portfolio`). Only a central super admin can obtain one. Nothing else needs configuring: the server derives the public key from `SUPER_ADMIN_JWT_PRIVATE_KEY` and uses `SUPER_ADMIN_JWT_ISSUER`, through the same settings object the sign-in router uses.
+
+The middleware is `src/middlewares/authAdmin.js`. It accepts either:
+
+- `Authorization: Bearer <token>`: RS256, exact issuer, audience `portfolio`, issued at most 300 seconds ago, and permission `portfolio:read` for GET and HEAD or `portfolio:write` for any other method. A bad token is 401, a missing permission is 403. A request that sends a bearer header is never retried against the legacy cookie.
+- No Authorization header: the legacy `jwtToken` cookie from `/admin/login`, unchanged.
+
+It sets `req.admin` to `{ type: "legacy" }` or `{ type: "central", id, permissions }`. No handler reads `req.user` or `req.admin` today.
+
+Routes that use it: `GET /admin/count`, `GET /admin/portfolio/count/{date,range}`, `GET /bday/{jimmy,jeevia}/count[/date|/range]`, `GET /internalMark/count/{date,range}`, `GET /internalMark/getCount`, `GET /website/get-analytics[/range|/overview]`, `DELETE /website/delete-analytics/:id`, `POST /website/websites` and `POST /website/websites/:id/sub-pages`. These stay legacy-only: `POST /admin/addAdmin` and `GET /portfolio/leetcodeData`. `GET /website/websites` and the tracking endpoints stay public.
+
+The browser calls these from the Admin Controller origin, so that origin must pass the global CORS allowlist in `server.js`. `https://admin.ashwinsi.in` is allowed (explicitly and by the `ashwinsi.in` subdomain rule). Localhost origins are allowed only when `ENV=DEV`. The admin frontend's `VITE_PORTFOLIO_API_URL` is the server's public root URL, such as `https://api.ashwinsi.in/personal-server`.
+
 ## Verify locally
 
-Run `npm run test:super-admin` with Node.js 22 and `mongod` on PATH. The suite starts its own loopback MongoDB process in a temporary directory. It exercises login, session storage, CORS/Origin checks, signed claims, grant and revocation behavior, expiry, and rate limiting.
+Run `npm run test:super-admin` with Node.js 22 and `mongod` on PATH. The suite starts its own loopback MongoDB process in a temporary directory. It exercises login, session storage, CORS/Origin checks, signed claims, grant and revocation behavior, expiry, rate limiting, and Portfolio admin token checks (valid, wrong audience, wrong issuer, expired, missing permission, legacy cookie).

@@ -1,7 +1,7 @@
 const express = require("express");
 const router = express.Router();
 
-const authRequest = require("./../middlewares/authRequest")
+const authAdmin = require("./../middlewares/authAdmin")
 const { 
   addAnalyticDetails, 
   getAnalyticDetails,
@@ -14,13 +14,13 @@ const {
 } = require("./../controllers/analyticController/analyticController")
 
 router.get("/add-analytics", addAnalyticDetails)
-router.get("/get-analytics", authRequest, getAnalyticDetails)
-router.get("/get-analytics/range", authRequest, getAnalyticRange)
-router.get("/get-analytics/overview", authRequest, getAnalyticOverview)
-router.delete("/delete-analytics/:id", authRequest, deleteAnalyticRecord)
+router.get("/get-analytics", authAdmin, getAnalyticDetails)
+router.get("/get-analytics/range", authAdmin, getAnalyticRange)
+router.get("/get-analytics/overview", authAdmin, getAnalyticOverview)
+router.delete("/delete-analytics/:id", authAdmin, deleteAnalyticRecord)
 
 router.get("/websites", getWebsites)
-router.post("/websites", authRequest, addWebsite)
-router.post("/websites/:id/sub-pages", authRequest, addSubPages)
+router.post("/websites", authAdmin, addWebsite)
+router.post("/websites/:id/sub-pages", authAdmin, addSubPages)
 
 module.exports = router;

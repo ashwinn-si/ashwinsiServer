@@ -8,15 +8,15 @@ const dateController = require("./../controllers/internalMarkController/dateCont
 const rangeController = require("./../controllers/internalMarkController/rangeController")
 const backfillNewFields = require("../controllers/internalMarkController/backfillNewFields")
 
-const authRequest = require("./../middlewares/authRequest")
+const authAdmin = require("./../middlewares/authAdmin")
 
 router.post("/addMark", addMarkController)
 router.post("/backfill/new-fields", backfillNewFields)
 
-router.get("/count/date", authRequest, dateController);
-router.get("/count/range", authRequest, rangeController);
+router.get("/count/date", authAdmin, dateController);
+router.get("/count/range", authAdmin, rangeController);
 
-router.get("/getCount", authRequest, async (req, res) => {
+router.get("/getCount", authAdmin, async (req, res) => {
   try {
     const calCount = await internalMarkModel.countDocuments();
     const visitCount = calCount;

@@ -19,6 +19,7 @@ const websiteRouter = require("./src/routes/analytics")
 const createSuperAdminRouter = require("./src/superAdmin/router");
 const { API_PATH, settingsFromEnv } = require("./src/superAdmin/config");
 const { ensureSuperAdmin } = require("./src/superAdmin/bootstrap");
+const { configureCentralAuth } = require("./src/middlewares/authAdmin");
 
 const PORT = parseInt(process.env.PORT) || 5001;
 
@@ -31,6 +32,8 @@ try {
 } catch (error) {
   console.error("Super-admin sign-in is unavailable:", error.message);
 }
+// Lets the Portfolio admin endpoints verify central tokens with the same settings.
+configureCentralAuth(superAdminSettings);
 // Log every request (method, path, status, time) before any router so none is missed.
 app.use(morgan("dev"));
 app.use(API_PATH, createSuperAdminRouter(superAdminSettings));
@@ -45,7 +48,8 @@ const allowedOrigins = [
   "https://portfolio-ashwinsi.vercel.app/admin",
   "https://jimmy-bday.vercel.app",
   "https://jeevu-bday.vercel.app",
-  "https://internalmarkcal.ashwinsi.in"
+  "https://internalmarkcal.ashwinsi.in",
+  "https://admin.ashwinsi.in"
 ];
 
 // Add localhost origins if in development environment

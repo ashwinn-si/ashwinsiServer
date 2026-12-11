@@ -9,12 +9,14 @@ const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { test } = require("node:test");
 const bcrypt = require("bcrypt");
+const cookieParser = require("cookie-parser");
 const express = require("express");
 const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
 const createSuperAdminRouter = require("../src/superAdmin/router");
 const { Account, Session, LoginWindow } = require("../src/superAdmin/models");
 const { API_PATH, COOKIE, settingsFromEnv } = require("../src/superAdmin/config");
+const authAdmin = require("../src/middlewares/authAdmin");
 
 const origin = "http://localhost:5173";
 const issuer = "urn:admin-controller:test";
@@ -154,7 +156,7 @@ test("central session, scoped signing, grants, revocation, and origin controls",
 
     const { data: { account } } = await signedIn.json();
     assert.deepEqual(account, {
-        id: String(superAdmin._id), email: "owner@example.test", role: "super_admin", products: ["solve-stack", "gpa-cgpa", "nammakadai"]
+        id: String(superAdmin._id), email: "owner@example.test", role: "super_admin", products: ["solve-stack", "gpa-cgpa", "nammakadai", "portfolio"]
     });
     assert.equal((await request("/auth/me", { cookie: ownerCookie })).status, 200);
     assert.equal((await request("/auth/token", {
@@ -177,6 +179,14 @@ test("central session, scoped signing, grants, revocation, and origin controls",
         algorithms: ["RS256"], issuer, audience: "gpa-cgpa"
     });
     assert.deepEqual(gpaClaims.permissions, ["gpa-cgpa:read", "gpa-cgpa:write"]);
+
+    const portfolioToken = await request("/auth/token", {
+        method: "POST", cookie: ownerCookie, body: { product: "portfolio" }
+    });
+    const portfolioClaims = jwt.verify((await portfolioToken.json()).data.accessToken, publicKey, {
+        algorithms: ["RS256"], issuer, audience: "portfolio"
+    });
+    assert.deepEqual(portfolioClaims.permissions, ["portfolio:read", "portfolio:write"]);
 
     const admins = "/products/solve-stack/admins";
     const added = await request(admins, {
@@ -229,4 +239,54 @@ test("central session, scoped signing, grants, revocation, and origin controls",
     });
     assert.equal(limited.status, 429);
     assert.ok(Number(limited.headers.get("retry-after")) > 0);
+});
+
+test("Portfolio admin routes accept central tokens and still accept the legacy cookie", async (t) => {
+    process.env.JWT_TOKEN = "fixture-legacy-secret";
+    const { configureCentralAuth } = authAdmin;
+    configureCentralAuth(settings);
+    t.after(() => configureCentralAuth(null));
+
+    const app = express().use(cookieParser());
+    app.all("/guarded", authAdmin, (req, res) => res.json({ admin: req.admin }));
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const url = `http://127.0.0.1:${server.address().port}/guarded`;
+
+    const now = Math.floor(Date.now() / 1000);
+    const sign = ({ audience = "portfolio", permissions = ["portfolio:read", "portfolio:write"], iat = now, exp = iat + 300, key = privateKey, iss = issuer } = {}) =>
+        jwt.sign({ permissions, iat, exp }, key, { algorithm: "RS256", issuer: iss, audience, subject: "account-1" });
+    const call = (token, method = "GET", headers = {}) =>
+        fetch(url, { method, headers: { ...(token && { Authorization: `Bearer ${token}` }), ...headers } });
+
+    const ok = await call(sign());
+    assert.equal(ok.status, 200);
+    assert.deepEqual((await ok.json()).admin, { type: "central", id: "account-1", permissions: ["portfolio:read", "portfolio:write"] });
+    assert.equal((await call(sign(), "DELETE")).status, 200);
+
+    assert.equal((await call(sign({ audience: "gpa-cgpa" }))).status, 401);
+    assert.equal((await call(sign({ iss: "urn:someone-else" }))).status, 401);
+    assert.equal((await call(sign({ iat: now - 600, exp: now - 300 }))).status, 401);
+    assert.equal((await call(sign({ iat: now - 301, exp: now + 300 }))).status, 401, "older than 300 seconds");
+    assert.equal((await call(sign({ key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey }))).status, 401);
+    assert.equal((await call(jwt.sign({ permissions: ["portfolio:read"] }, "secret", { audience: "portfolio", issuer }))).status, 401);
+    assert.equal((await call("not-a-token")).status, 401);
+
+    const readOnly = sign({ permissions: ["portfolio:read"] });
+    assert.equal((await call(readOnly)).status, 200);
+    assert.equal((await call(readOnly, "POST")).status, 403);
+    assert.equal((await call(sign({ permissions: ["portfolio:write"] }))).status, 403);
+    assert.equal((await call(sign({ permissions: [] }))).status, 403);
+
+    // A bearer header never falls back to the cookie
+    const legacy = jwt.sign({ role: "admin" }, process.env.JWT_TOKEN, { expiresIn: "15min" });
+    assert.equal((await call(undefined, "GET", { Cookie: `jwtToken=${legacy}` })).status, 200);
+    assert.deepEqual((await (await call(undefined, "GET", { Cookie: `jwtToken=${legacy}` })).json()).admin, { type: "legacy" });
+    assert.equal((await call("not-a-token", "GET", { Cookie: `jwtToken=${legacy}` })).status, 401);
+    assert.equal((await call(undefined)).status, 401);
+    assert.equal((await call(undefined, "GET", { Cookie: "jwtToken=forged" })).status, 401);
+
+    configureCentralAuth(null);
+    assert.equal((await call(sign())).status, 401);
 });
