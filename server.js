@@ -31,9 +31,10 @@ try {
 } catch (error) {
   console.error("Super-admin sign-in is unavailable:", error.message);
 }
+// Log every request (method, path, status, time) before any router so none is missed.
+app.use(morgan("dev"));
 app.use(API_PATH, createSuperAdminRouter(superAdminSettings));
 
-app.use(morgan("dev"))
 app.use(express.json());
 const allowedOrigins = [
   "https://ashwinn-si.github.io",
