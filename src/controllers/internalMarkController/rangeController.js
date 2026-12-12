@@ -1,5 +1,6 @@
 const InternalMarkModel = require("../../models/internalMark");
 const { multiDayRangeUtils } = require("../../utils/dateRangeUtils");
+const { istDay } = require("../../utils/istTime");
 const summarizeMarks = require("../../utils/internalMarkSummaryUtils");
 
 // pt entries are only needed by the single-day view; the range report just
@@ -27,7 +28,7 @@ const rangeController = async (req, res) => {
 
     const countByDay = new Map();
     markData.forEach((element) => {
-      const day = element.createdAt.toISOString().split("T")[0];
+      const day = istDay(element.createdAt);
       countByDay.set(day, (countByDay.get(day) || 0) + 1);
     });
 

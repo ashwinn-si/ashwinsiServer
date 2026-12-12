@@ -1,6 +1,8 @@
+const { TIME_ZONE } = require("./istTime");
+
 const DAY_FORMAT = "%Y-%m-%d";
 
-// Counts documents per UTC day inside [start, end) with one aggregation and
+// Counts documents per IST day inside [start, end) with one aggregation and
 // returns an entry for every day in `days`, using 0 where nothing was recorded.
 // Aggregation pipelines are not cast by Mongoose, so `match` values must
 // already use the schema's types.
@@ -9,7 +11,7 @@ const dailyCountUtils = async (model, match, { start, end, days }) => {
         { $match: { ...match, createdAt: { $gte: start, $lt: end } } },
         {
             $group: {
-                _id: { $dateToString: { format: DAY_FORMAT, date: "$createdAt", timezone: "UTC" } },
+                _id: { $dateToString: { format: DAY_FORMAT, date: "$createdAt", timezone: TIME_ZONE } },
                 count: { $sum: 1 },
             },
         },

@@ -1,7 +1,9 @@
 const mongoose = require("mongoose");
 const analyticModel = require("./../../models/analyticsModel");
 const websiteModel = require("./../../models/websiteModel");
-const { multiDayRangeUtils } = require("./../../utils/dateRangeUtils");
+const dateRangeUtils = require("./../../utils/dateRangeUtils");
+const { multiDayRangeUtils } = dateRangeUtils;
+const { TIME_ZONE, istDate, istTime } = require("./../../utils/istTime");
 
 const addAnalyticDetails = async (req, res) => {
   try {
@@ -34,27 +36,19 @@ const getAnalyticDetails = async (req, res) => {
       throw Error("WEBSITE NOT FOUND");
     }
 
-    // Validate date format if provided
-    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      return res.status(400).json({
-        status: "error",
-        message: "Invalid date format. Use YYYY-MM-DD"
-      });
-    }
-
     // Build query filter
     let query = { website: website };
 
-    // If date is provided, filter by date
+    // If date is provided, filter to that IST day
     if (date) {
-      const startOfDay = new Date(date);
-      const endOfDay = new Date(date);
-      endOfDay.setUTCDate(endOfDay.getUTCDate() + 1);
-
-      query.createdAt = {
-        $gte: startOfDay,
-        $lt: endOfDay
-      };
+      const range = dateRangeUtils(date);
+      if (!range) {
+        return res.status(400).json({
+          status: "error",
+          message: "Invalid date format. Use YYYY-MM-DD"
+        });
+      }
+      query.createdAt = { $gte: range.start, $lt: range.end };
     }
 
     // Get analytics data based on query
@@ -83,18 +77,12 @@ const getAnalyticDetails = async (req, res) => {
       }
       trafficStats.total += 1;
 
-      // Convert to IST timezone
-      const createdAtIST = new Date(element.createdAt).toLocaleString(
-        "en-IN",
-        { timeZone: "Asia/Kolkata", hour12: false }
-      );
-
       return {
         _id: element._id,
         website: element.website,
         trafficType: element.trafficType,
-        time: createdAtIST.split(",")[1].trim().split(" ")[0],
-        date: createdAtIST.split(",")[0]
+        time: istTime(element.createdAt),
+        date: istDate(element.createdAt)
       };
     });
 
@@ -145,7 +133,7 @@ const getAnalyticRange = async (req, res) => {
       {
         $group: {
           _id: {
-            day: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: "UTC" } },
+            day: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: TIME_ZONE } },
             trafficType: "$trafficType"
           },
           count: { $sum: 1 }
@@ -179,13 +167,6 @@ const getAnalyticRange = async (req, res) => {
 }
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-const IST_DATE = new Intl.DateTimeFormat("en-IN", {
-  timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric"
-});
-const IST_TIME = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
-});
 
 const MAX_OVERVIEW_RECORDS = 1000;
 
@@ -221,7 +202,7 @@ const getAnalyticOverview = async (req, res) => {
         $group: {
           _id: {
             website: "$website",
-            day: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: "UTC" } },
+            day: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: TIME_ZONE } },
             trafficType: "$trafficType"
           },
           count: { $sum: 1 }
@@ -289,7 +270,7 @@ const getAnalyticOverview = async (req, res) => {
           {
             $group: {
               _id: {
-                hour: { $hour: { date: "$createdAt", timezone: "Asia/Kolkata" } },
+                hour: { $hour: { date: "$createdAt", timezone: TIME_ZONE } },
                 isSite: { $eq: ["$website", website] }
               },
               count: { $sum: 1 }
@@ -313,8 +294,8 @@ const getAnalyticOverview = async (req, res) => {
         _id: record._id,
         website: record.website,
         trafficType: record.trafficType,
-        date: IST_DATE.format(record.createdAt),
-        time: IST_TIME.format(record.createdAt)
+        date: istDate(record.createdAt),
+        time: istTime(record.createdAt)
       }));
       response.recordsTruncated = totals.views > records.length;
     }

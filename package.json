@@ -7,7 +7,8 @@
     "start": "nodemon server.js",
     "serial": "node scripts/serial.js",
     "super-admin:bootstrap": "node scripts/bootstrapSuperAdmin.js",
-    "test:super-admin": "node --test tests/superAdmin.test.js"
+    "test:super-admin": "node --test tests/superAdmin.test.js",
+    "test:dates": "node --test tests/istDays.test.js"
   },
   "author": "",
   "license": "ISC",

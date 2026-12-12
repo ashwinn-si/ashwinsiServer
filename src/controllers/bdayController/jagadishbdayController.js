@@ -1,4 +1,5 @@
 const jagadishBdayModel = require("../../models/jagadishBdayModel");
+const { istTime } = require("../../utils/istTime");
 const dateRangeUtils = require("../../utils/dateRangeUtils");
 const { multiDayRangeUtils } = dateRangeUtils;
 const dailyCountUtils = require("../../utils/dailyCountUtils");
@@ -36,8 +37,7 @@ const jagadishBdayDateController = async (req, res) => {
 
     const filteredData = data
       .map((element) => {
-        const createdAtIST = new Date(element.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: false });
-        return { time: createdAtIST.split(",")[1].trim().split(" ")[0] }; // Return full IST time
+        return { time: istTime(element.createdAt) };
       });
 
     res.status(200).send({
