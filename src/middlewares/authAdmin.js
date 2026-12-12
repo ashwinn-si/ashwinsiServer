@@ -3,7 +3,6 @@ const jwt = require("jsonwebtoken");
 const authRequest = require("./authRequest");
 const { TOKEN_LIFETIME_SECONDS } = require("../superAdmin/config");
 
-const PRODUCT = "portfolio";
 const READ_METHODS = new Set(["GET", "HEAD"]);
 
 // Set once at startup from the same settings object the central sign-in router uses.
@@ -37,6 +36,14 @@ function authAdmin(req, res, next) {
         });
     }
 
+    return authorizeProduct("portfolio", header, req, res, next);
+}
+
+function requireProductAccess(product) {
+    return (req, res, next) => authorizeProduct(product, req.get("Authorization"), req, res, next);
+}
+
+function authorizeProduct(product, header, req, res, next) {
     const token = /^Bearer ([A-Za-z0-9._~+/=-]+)$/u.exec(header)?.[1];
     if (!token || !central) return unauthorized(res, "Unauthorized: Invalid token");
 
@@ -45,7 +52,7 @@ function authAdmin(req, res, next) {
         claims = jwt.verify(token, central.publicKey, {
             algorithms: ["RS256"],
             issuer: central.issuer,
-            audience: PRODUCT,
+            audience: product,
             maxAge: `${TOKEN_LIFETIME_SECONDS}s`,
             clockTolerance: 30
         });
@@ -53,7 +60,7 @@ function authAdmin(req, res, next) {
         return unauthorized(res, "Unauthorized: Invalid token");
     }
 
-    const needed = `${PRODUCT}:${READ_METHODS.has(req.method) ? "read" : "write"}`;
+    const needed = `${product}:${READ_METHODS.has(req.method) ? "read" : "write"}`;
     if (!Array.isArray(claims.permissions) || !claims.permissions.includes(needed) || typeof claims.sub !== "string") {
         return res.status(403).json({ message: "Forbidden: Missing permission" });
     }
@@ -64,3 +71,4 @@ function authAdmin(req, res, next) {
 
 module.exports = authAdmin;
 module.exports.configureCentralAuth = configureCentralAuth;
+module.exports.requireProductAccess = requireProductAccess;

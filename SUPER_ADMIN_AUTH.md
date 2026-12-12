@@ -42,7 +42,7 @@ All paths below start with `/api/super-admin`. The browser sends credentials on 
 | --- | --- |
 | `POST /auth/login` | Verify email and password, set a 12-hour session cookie, and return the account and product grants |
 | `GET /auth/me` | Return the account and current grants for an active session |
-| `POST /auth/token` | Accept `{ "product": "<id>" }` for `solve-stack`, `gpa-cgpa`, `nammakadai`, `portfolio`, `pathfinder`, `rental`, `numetry` or `deployment-maintainer` and return a signed access token for that product |
+| `POST /auth/token` | Accept `{ "product": "<id>" }` for `solve-stack`, `gpa-cgpa`, `nammakadai`, `portfolio`, `pathfinder`, `rental`, `numetry`, `deployment-maintainer`, or `daymark` and return a signed access token for that product |
 | `POST /auth/logout` | End the central session and clear the cookie |
 | `GET /products/solve-stack/admins` | List SolveStack-specific grants for a central super admin, with `page`, `limit`, and literal `email` search |
 | `POST /products/solve-stack/admins` | Grant SolveStack access to the requested email. For a new account provide a password. Existing accounts keep their passwords. |
@@ -74,3 +74,11 @@ The browser calls these from the Admin Controller origin, so that origin must pa
 ## Verify locally
 
 Run `npm run test:super-admin` with Node.js 22 and `mongod` on PATH. The suite starts its own loopback MongoDB process in a temporary directory. It exercises login, session storage, CORS/Origin checks, signed claims, grant and revocation behavior, expiry, rate limiting, and Portfolio admin token checks (valid, wrong audience, wrong issuer, expired, missing permission, legacy cookie).
+
+## Daymark
+
+Daymark is an Admin Controller product at `/apps/daymark`, available to central super admins. Its API lives under `/api/daymark` and accepts central access tokens with audience `daymark`. The API uses the configured Admin Controller browser origin.
+
+Set `DAYMARK_MONGODB_URL` to the MongoDB connection for this product. The server uses a dedicated connection and the database named `daymark`. Use a database user scoped to that database. Daymark stores its people and reminders in `daymark.people`, apart from the collections configured through `MONGODB_URL`.
+
+For web and Flutter to share schedules, use the same MongoDB deployment and set Flutter’s `MONGODB_URI` to the `daymark` database. Both clients share the same ObjectId and date fields. Flutter refreshes and updates phone alerts when opened, resumed, or pulled to refresh. For records in an older database, copy only the intended people and reminders into `daymark` before switching the two clients.

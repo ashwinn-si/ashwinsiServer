@@ -14,7 +14,7 @@ function normalizePem(raw) {
 
 // Products that may be issued a token. Only PRODUCT has delegated admin grants;
 // the others are reachable by a super admin alone.
-const PRODUCTS = Object.freeze([PRODUCT, "gpa-cgpa", "nammakadai", "portfolio", "pathfinder", "rental", "numetry", "deployment-maintainer"]);
+const PRODUCTS = Object.freeze([PRODUCT, "gpa-cgpa", "nammakadai", "portfolio", "pathfinder", "rental", "numetry", "deployment-maintainer", "daymark"]);
 const SUPER_ADMIN = "super_admin";
 const PRODUCT_ADMIN = "product_admin";
 const permissionsFor = (product) => [`${product}:read`, `${product}:write`];

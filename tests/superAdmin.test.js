@@ -17,6 +17,7 @@ const createSuperAdminRouter = require("../src/superAdmin/router");
 const { Account, Session, LoginWindow } = require("../src/superAdmin/models");
 const { API_PATH, COOKIE, settingsFromEnv } = require("../src/superAdmin/config");
 const authAdmin = require("../src/middlewares/authAdmin");
+const createDaymarkRouter = require("../src/routes/daymark");
 
 const origin = "http://localhost:5173";
 const issuer = "urn:admin-controller:test";
@@ -86,9 +87,10 @@ async function isolatedMongo(t) {
     for (let attempt = 0; attempt < 12; attempt++) {
         if (spawnFailure || process.exitCode !== null) throw spawnFailure || new Error("Test MongoDB exited before startup.");
         try {
-            await mongoose.connect(`mongodb://127.0.0.1:${port}/super_admin_test`, { serverSelectionTimeoutMS: 500 });
+            const uri = `mongodb://127.0.0.1:${port}/super_admin_test`;
+            await mongoose.connect(uri, { serverSelectionTimeoutMS: 500 });
             await Promise.all([Account.init(), Session.init(), LoginWindow.init()]);
-            return;
+            return uri;
         } catch (error) {
             if (attempt === 11) throw error;
             await delay(50);
@@ -97,7 +99,9 @@ async function isolatedMongo(t) {
 }
 
 test("central session, scoped signing, grants, revocation, and origin controls", { timeout: 30000 }, async (t) => {
-    await isolatedMongo(t);
+    const uri = await isolatedMongo(t);
+    authAdmin.configureCentralAuth(settings);
+    t.after(() => authAdmin.configureCentralAuth(null));
     const superAdmin = await Account.create({
         email: "owner@example.test",
         passwordHash: await bcrypt.hash(password, 12),
@@ -105,6 +109,7 @@ test("central session, scoped signing, grants, revocation, and origin controls",
     });
     const app = express().set("trust proxy", 1);
     app.use(API_PATH, createSuperAdminRouter(settings));
+    app.use("/api/daymark", express.json(), createDaymarkRouter(uri));
     const server = app.listen(0, "127.0.0.1");
     await once(server, "listening");
     t.after(() => new Promise(resolve => server.close(resolve)));
@@ -156,7 +161,7 @@ test("central session, scoped signing, grants, revocation, and origin controls",
 
     const { data: { account } } = await signedIn.json();
     assert.deepEqual(account, {
-        id: String(superAdmin._id), email: "owner@example.test", role: "super_admin", products: ["solve-stack", "gpa-cgpa", "nammakadai", "portfolio", "pathfinder", "rental", "numetry", "deployment-maintainer"]
+        id: String(superAdmin._id), email: "owner@example.test", role: "super_admin", products: ["solve-stack", "gpa-cgpa", "nammakadai", "portfolio", "pathfinder", "rental", "numetry", "deployment-maintainer", "daymark"]
     });
     assert.equal((await request("/auth/me", { cookie: ownerCookie })).status, 200);
     assert.equal((await request("/auth/token", {
@@ -187,6 +192,48 @@ test("central session, scoped signing, grants, revocation, and origin controls",
         algorithms: ["RS256"], issuer, audience: "portfolio"
     });
     assert.deepEqual(portfolioClaims.permissions, ["portfolio:read", "portfolio:write"]);
+
+    const daymarkToken = await request("/auth/token", {
+        method: "POST", cookie: ownerCookie, body: { product: "daymark" }
+    });
+    const daymarkAccess = (await daymarkToken.json()).data.accessToken;
+    const daymark = (path, { method = "GET", body, token = daymarkAccess } = {}) =>
+        fetch(`http://127.0.0.1:${server.address().port}/api/daymark/people${path}`, {
+            method,
+            headers: {
+                ...(token && { Authorization: `Bearer ${token}` }),
+                ...(body && { "Content-Type": "application/json" })
+            },
+            body: body && JSON.stringify(body)
+        });
+    assert.equal((await daymark("", { token: "" })).status, 401);
+    assert.equal((await daymark("", { token: accessToken })).status, 401);
+
+    const createdPerson = await daymark("", { method: "POST", body: { name: "Anu" } });
+    assert.equal(createdPerson.status, 201);
+    const personPath = `/${(await createdPerson.json()).person._id}`;
+    const reminders = `${personPath}/reminders`;
+    const daily = { title: "Walk", hour: 8, minute: 15, onceAt: null };
+    assert.equal((await daymark(reminders, { method: "POST", body: { ...daily, hour: 24 } })).status, 400);
+    const createdReminder = await daymark(reminders, { method: "POST", body: daily });
+    assert.equal(createdReminder.status, 201);
+    const [saved] = (await createdReminder.json()).person.reminders;
+    const reminderPath = `${reminders}/${saved._id}`;
+    const onceAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    assert.equal((await daymark(reminderPath, { method: "PATCH", body: { ...daily, onceAt } })).status, 200);
+    assert.equal((await daymark(personPath, { method: "PATCH", body: { name: "Ananya" } })).status, 200);
+    const [person] = (await (await daymark("")).json()).people;
+    assert.equal(person.name, "Ananya");
+    assert.equal(person.reminders[0].onceAt, onceAt);
+
+    const objectId = new mongoose.Types.ObjectId(person._id);
+    const database = mongoose.connection.getClient().db("daymark");
+    const stored = await database.collection("people").findOne({ _id: objectId });
+    assert.ok(stored.reminders[0]._id instanceof mongoose.Types.ObjectId);
+    assert.ok(stored.reminders[0].onceAt instanceof Date);
+    assert.equal(await mongoose.connection.db.collection("people").findOne({ _id: objectId }), null);
+    assert.deepEqual((await (await daymark(reminderPath, { method: "DELETE" })).json()).person.reminders, []);
+    assert.equal((await daymark(personPath, { method: "DELETE" })).status, 204);
 
     const admins = "/products/solve-stack/admins";
     const added = await request(admins, {

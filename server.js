@@ -16,6 +16,7 @@ const internalRoute = require("./src/routes/internalMarkCal")
 const gpaCgpaCal = require("./src/routes/gpaCgpaCal")
 const bdayRoute = require("./src/routes/bday")
 const websiteRouter = require("./src/routes/analytics")
+const createDaymarkRouter = require("./src/routes/daymark");
 const createSuperAdminRouter = require("./src/superAdmin/router");
 const { API_PATH, settingsFromEnv } = require("./src/superAdmin/config");
 const { ensureSuperAdmin } = require("./src/superAdmin/bootstrap");
@@ -37,6 +38,12 @@ configureCentralAuth(superAdminSettings);
 // Log every request (method, path, status, time) before any router so none is missed.
 app.use(morgan("dev"));
 app.use(API_PATH, createSuperAdminRouter(superAdminSettings));
+app.use(
+  "/api/daymark",
+  cors({ origin: superAdminSettings?.origin ?? false }),
+  express.json({ limit: "16kb" }),
+  createDaymarkRouter(process.env.DAYMARK_MONGODB_URL)
+);
 
 app.use(express.json());
 const allowedOrigins = [
