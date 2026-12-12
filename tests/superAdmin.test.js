@@ -268,7 +268,7 @@ test("Portfolio admin routes accept central tokens and still accept the legacy c
     assert.equal((await call(sign({ audience: "gpa-cgpa" }))).status, 401);
     assert.equal((await call(sign({ iss: "urn:someone-else" }))).status, 401);
     assert.equal((await call(sign({ iat: now - 600, exp: now - 300 }))).status, 401);
-    assert.equal((await call(sign({ iat: now - 301, exp: now + 300 }))).status, 401, "older than 300 seconds");
+    assert.equal((await call(sign({ iat: now - 400, exp: now + 300 }))).status, 401, "older than 300 seconds plus the 30 s clock tolerance");
     assert.equal((await call(sign({ key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey }))).status, 401);
     assert.equal((await call(jwt.sign({ permissions: ["portfolio:read"] }, "secret", { audience: "portfolio", issuer }))).status, 401);
     assert.equal((await call("not-a-token")).status, 401);

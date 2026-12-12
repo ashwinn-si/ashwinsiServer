@@ -2,6 +2,16 @@ const { createPrivateKey } = require("node:crypto");
 
 const API_PATH = "/api/super-admin";
 const PRODUCT = "solve-stack";
+// Accepts the PEM however the host mangled it: wrapped in quotes, literal \\n instead of newlines, or
+// newlines collapsed to spaces. Returns a clean PEM, or the trimmed input when it is not a PEM.
+function normalizePem(raw) {
+  const text = String(raw ?? '').trim().replace(/^(['"])([\s\S]*)\1$/, '$2').replace(/\\r\\n|\\n|\\r/g, '\n').trim();
+  const m = /-----BEGIN ([A-Z ]+)-----([\s\S]*?)-----END \1-----/.exec(text);
+  if (!m) return text;
+  const body = m[2].replace(/\s+/g, '');
+  return `-----BEGIN ${m[1]}-----\n${(body.match(/.{1,64}/g) ?? []).join('\n')}\n-----END ${m[1]}-----\n`;
+}
+
 // Products that may be issued a token. Only PRODUCT has delegated admin grants;
 // the others are reachable by a super admin alone.
 const PRODUCTS = Object.freeze([PRODUCT, "gpa-cgpa", "nammakadai", "portfolio", "pathfinder", "rental", "numetry", "deployment-maintainer"]);
@@ -33,7 +43,7 @@ function settingsFromEnv(env = process.env) {
 
     let privateKey;
     try {
-        privateKey = createPrivateKey(env.SUPER_ADMIN_JWT_PRIVATE_KEY.replace(/\\n/g, "\n"));
+        privateKey = createPrivateKey(normalizePem(env.SUPER_ADMIN_JWT_PRIVATE_KEY));
     } catch {
         throw new Error("SUPER_ADMIN_JWT_PRIVATE_KEY must be a valid PEM private key.");
     }

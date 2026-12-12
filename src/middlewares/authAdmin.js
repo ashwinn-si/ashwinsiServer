@@ -46,7 +46,8 @@ function authAdmin(req, res, next) {
             algorithms: ["RS256"],
             issuer: central.issuer,
             audience: PRODUCT,
-            maxAge: `${TOKEN_LIFETIME_SECONDS}s`
+            maxAge: `${TOKEN_LIFETIME_SECONDS}s`,
+            clockTolerance: 30
         });
     } catch {
         return unauthorized(res, "Unauthorized: Invalid token");
