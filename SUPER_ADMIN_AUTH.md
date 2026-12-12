@@ -42,7 +42,7 @@ All paths below start with `/api/super-admin`. The browser sends credentials on 
 | --- | --- |
 | `POST /auth/login` | Verify email and password, set a 12-hour session cookie, and return the account and product grants |
 | `GET /auth/me` | Return the account and current grants for an active session |
-| `POST /auth/token` | Accept `{ "product": "<id>" }` for `solve-stack`, `gpa-cgpa`, `nammakadai` or `portfolio` and return a signed access token for that product |
+| `POST /auth/token` | Accept `{ "product": "<id>" }` for `solve-stack`, `gpa-cgpa`, `nammakadai`, `portfolio`, `pathfinder`, `rental`, `numetry` or `deployment-maintainer` and return a signed access token for that product |
 | `POST /auth/logout` | End the central session and clear the cookie |
 | `GET /products/solve-stack/admins` | List SolveStack-specific grants for a central super admin, with `page`, `limit`, and literal `email` search |
 | `POST /products/solve-stack/admins` | Grant SolveStack access to the requested email. For a new account provide a password. Existing accounts keep their passwords. |
