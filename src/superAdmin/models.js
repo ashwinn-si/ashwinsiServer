@@ -6,6 +6,9 @@ const accountSchema = new mongoose.Schema({
     passwordHash: { type: String, required: true, select: false },
     role: { type: String, enum: [SUPER_ADMIN, PRODUCT_ADMIN], required: true },
     products: { type: [String], default: [] },
+    // Per product: { write: Boolean, pages: [String] | null }. A product in `products`
+    // with no entry here has every page and may edit, which covers older grants.
+    access: { type: mongoose.Schema.Types.Mixed, default: {} },
     disabled: { type: Boolean, default: false }
 }, { timestamps: true });
 accountSchema.index({ role: 1, products: 1, email: 1 });

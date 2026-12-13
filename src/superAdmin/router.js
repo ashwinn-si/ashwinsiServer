@@ -6,6 +6,8 @@ const jwt = require("jsonwebtoken");
 const { createHash, randomBytes } = require("node:crypto");
 const { Account, Session, LoginWindow } = require("./models");
 const { normalizedEmail, validPassword } = require("./credentials");
+const { accessOf, productAccess } = require("./access");
+const createAdminsRouter = require("./admins");
 const {
     PRODUCT, PRODUCTS, SUPER_ADMIN, PRODUCT_ADMIN, permissionsFor, COOKIE,
     SESSION_LIFETIME_MS, TOKEN_LIFETIME_SECONDS
@@ -26,7 +28,8 @@ function accountResponse(account) {
         id: String(account._id),
         email: account.email,
         role: account.role,
-        products: account.role === SUPER_ADMIN ? [...PRODUCTS] : account.products
+        products: account.role === SUPER_ADMIN ? [...PRODUCTS] : account.products,
+        ...(account.role !== SUPER_ADMIN && { access: accessOf(account) })
     };
 }
 
@@ -84,7 +87,7 @@ function createSuperAdminRouter(settings) {
     router.use(cors({
         origin: settings.origin,
         credentials: true,
-        methods: ["GET", "HEAD", "POST", "DELETE"],
+        methods: ["GET", "HEAD", "POST", "PATCH", "DELETE"],
         allowedHeaders: ["Content-Type"],
         exposedHeaders: ["Retry-After"],
         maxAge: 600
@@ -150,7 +153,9 @@ function createSuperAdminRouter(settings) {
         const issuedAt = Math.floor(Date.now() / 1000);
         const expiresAt = Math.min(issuedAt + TOKEN_LIFETIME_SECONDS, Math.floor(session.expiresAt.getTime() / 1000));
         if (expiresAt <= issuedAt) return problem(res, 401, "Sign in to continue.");
-        const accessToken = jwt.sign({ permissions: permissionsFor(product), iat: issuedAt, exp: expiresAt }, settings.privateKey, {
+        const { write, pages } = account.role === SUPER_ADMIN ? { write: true, pages: null } : productAccess(account, product);
+        const claims = { permissions: permissionsFor(product, write), ...(pages && { pages }), iat: issuedAt, exp: expiresAt };
+        const accessToken = jwt.sign(claims, settings.privateKey, {
             algorithm: "RS256",
             issuer: settings.issuer,
             audience: product,
@@ -158,6 +163,8 @@ function createSuperAdminRouter(settings) {
         });
         res.json({ data: { accessToken } });
     });
+
+    router.use("/admins", requireSession, requireSuperAdmin, createAdminsRouter({ handle, problem }));
 
     router.get(ADMINS_PATH, requireSession, requireSuperAdmin, handle(async (req, res) => {
         const page = boundedInteger(req.query.page, 1, 100000);
@@ -213,7 +220,7 @@ function createSuperAdminRouter(settings) {
         if (!/^[a-f0-9]{24}$/iu.test(req.params.id)) return problem(res, 400, "Invalid account ID.");
         const result = await Account.updateOne(
             { _id: req.params.id, role: PRODUCT_ADMIN, products: PRODUCT },
-            { $pull: { products: PRODUCT } }
+            { $pull: { products: PRODUCT }, $unset: { [`access.${PRODUCT}`]: "" } }
         );
         if (!result.matchedCount) return problem(res, 404, "SolveStack admin account was not found.");
         res.status(204).end();

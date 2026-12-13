@@ -9,14 +9,15 @@ const rangeController = require("./../controllers/internalMarkController/rangeCo
 const backfillNewFields = require("../controllers/internalMarkController/backfillNewFields")
 
 const authAdmin = require("./../middlewares/authAdmin")
+const { requirePage } = authAdmin;
 
 router.post("/addMark", addMarkController)
 router.post("/backfill/new-fields", backfillNewFields)
 
-router.get("/count/date", authAdmin, dateController);
-router.get("/count/range", authAdmin, rangeController);
+router.get("/count/date", authAdmin, requirePage("marks"), dateController);
+router.get("/count/range", authAdmin, requirePage("marks"), rangeController);
 
-router.get("/getCount", authAdmin, async (req, res) => {
+router.get("/getCount", authAdmin, requirePage("marks"), async (req, res) => {
   try {
     const calCount = await internalMarkModel.countDocuments();
     const visitCount = calCount;

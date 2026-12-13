@@ -65,10 +65,23 @@ function authorizeProduct(product, header, req, res, next) {
         return res.status(403).json({ message: "Forbidden: Missing permission" });
     }
 
-    req.admin = { type: "central", id: claims.sub, permissions: claims.permissions };
+    req.admin = { type: "central", id: claims.sub, permissions: claims.permissions, pages: claims.pages };
     next();
 }
 
+/**
+ * After authAdmin: an admin limited to some pages only reaches those pages' routes.
+ * Super admins, admins with every page and the legacy cookie carry no page list.
+ */
+function requirePage(page) {
+    return (req, res, next) => {
+        const pages = req.admin?.pages;
+        if (pages && !pages.includes(page)) return res.status(403).json({ message: "Forbidden: No access to this page" });
+        next();
+    };
+}
+
 module.exports = authAdmin;
+module.exports.requirePage = requirePage;
 module.exports.configureCentralAuth = configureCentralAuth;
 module.exports.requireProductAccess = requireProductAccess;

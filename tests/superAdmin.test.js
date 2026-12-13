@@ -16,6 +16,7 @@ const mongoose = require("mongoose");
 const createSuperAdminRouter = require("../src/superAdmin/router");
 const { Account, Session, LoginWindow } = require("../src/superAdmin/models");
 const { API_PATH, COOKIE, settingsFromEnv } = require("../src/superAdmin/config");
+const { parseAccess } = require("../src/superAdmin/access");
 const authAdmin = require("../src/middlewares/authAdmin");
 const createDaymarkRouter = require("../src/routes/daymark");
 
@@ -43,6 +44,80 @@ test("the session cookie path can follow a proxy prefix and rejects unsafe value
     for (const bad of ["/other", "api/super-admin", "/x/api/super-admin; Domain=evil.test"]) {
         assert.throws(() => settingsFromEnv({ ...env, SUPER_ADMIN_COOKIE_PATH: bad }), /SUPER_ADMIN_COOKIE_PATH/);
     }
+});
+
+test("admin access input is validated", () => {
+    assert.deepEqual(parseAccess({ portfolio: { write: false, pages: ["marks", "marks"] } }), {
+        products: ["portfolio"], access: { portfolio: { write: false, pages: ["marks"] } }
+    });
+    assert.deepEqual(parseAccess({}), { products: [], access: {} });
+    for (const bad of [null, [], { unknown: { write: true } }, { portfolio: {} }, { portfolio: { write: "yes" } },
+        { portfolio: { write: true, pages: [] } }, { portfolio: { write: true, pages: ["../x"] } }]) {
+        assert.equal(parseAccess(bad), null);
+    }
+});
+
+test("a super admin manages other admins and their tokens follow the granted access", { timeout: 30000 }, async (t) => {
+    await isolatedMongo(t);
+    await Account.create({ email: "owner@example.test", passwordHash: await bcrypt.hash(password, 12), role: "super_admin" });
+    const app = express();
+    app.use(API_PATH, createSuperAdminRouter(settings));
+    const pageApp = express.Router();
+    authAdmin.configureCentralAuth(settings);
+    t.after(() => authAdmin.configureCentralAuth(null));
+    pageApp.get("/:page", authAdmin, (req, res, next) => authAdmin.requirePage(req.params.page)(req, res, next), (_req, res) => res.sendStatus(204));
+    app.use("/pages", pageApp);
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const root = `http://127.0.0.1:${server.address().port}`;
+    const request = (path, { method = "GET", cookie, body } = {}) => fetch(`${root}${API_PATH}${path}`, {
+        method,
+        headers: { Origin: origin, ...(cookie && { Cookie: cookie }), ...(body && { "Content-Type": "application/json" }) },
+        body: body && JSON.stringify(body)
+    });
+    const login = async (email, secret = password) => {
+        const response = await request("/auth/login", { method: "POST", body: { email, password: secret } });
+        return { status: response.status, cookie: response.headers.get("set-cookie")?.split(";")[0] };
+    };
+    const claimsFor = async (cookie, product) => {
+        const response = await request("/auth/token", { method: "POST", cookie, body: { product } });
+        if (response.status !== 200) return { status: response.status };
+        const { accessToken } = (await response.json()).data;
+        return { status: 200, accessToken, ...jwt.verify(accessToken, publicKey, { algorithms: ["RS256"], audience: product }) };
+    };
+    const owner = (await login("owner@example.test")).cookie;
+    const created = await request("/admins", {
+        method: "POST", cookie: owner,
+        body: { email: "Helper@Example.Test", password, access: { portfolio: { write: false, pages: ["marks"] } } }
+    });
+    assert.equal(created.status, 201);
+    const { admin } = (await created.json()).data;
+    assert.equal(admin.email, "helper@example.test");
+    assert.equal((await request("/admins", { method: "POST", cookie: owner, body: { email: admin.email, password, access: {} } })).status, 409);
+
+    const helper = (await login(admin.email)).cookie;
+    assert.equal((await request("/admins", { cookie: helper })).status, 403);
+    assert.equal((await claimsFor(helper, "rental")).status, 403);
+    const limited = await claimsFor(helper, "portfolio");
+    assert.deepEqual(limited.permissions, ["portfolio:read"]);
+    assert.deepEqual(limited.pages, ["marks"]);
+    const page = (name) => fetch(`${root}/pages/${name}`, { headers: { Authorization: `Bearer ${limited.accessToken}` } });
+    assert.equal((await page("marks")).status, 204);
+    assert.equal((await page("websites")).status, 403);
+
+    const patched = await request(`/admins/${admin.id}`, { method: "PATCH", cookie: owner, body: { access: { rental: { write: true, pages: null } } } });
+    assert.equal(patched.status, 200);
+    assert.equal((await claimsFor(helper, "portfolio")).status, 403);
+    const full = await claimsFor(helper, "rental");
+    assert.deepEqual(full.permissions, ["rental:read", "rental:write"]);
+    assert.equal(full.pages, undefined);
+
+    assert.equal((await request(`/admins/${admin.id}`, { method: "PATCH", cookie: owner, body: { disabled: true } })).status, 200);
+    assert.equal((await claimsFor(helper, "rental")).status, 401);
+    assert.equal((await login(admin.email)).status, 401);
+    assert.equal((await request(`/admins/${admin.id}`, { method: "DELETE", cookie: owner })).status, 204);
+    assert.equal((await request(`/admins/${admin.id}`, { method: "DELETE", cookie: owner })).status, 404);
 });
 
 test("central auth validates its settings and refuses partial and insecure production settings", () => {

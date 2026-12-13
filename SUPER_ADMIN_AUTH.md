@@ -52,6 +52,21 @@ A central super admin always has SolveStack access and can manage its grants. A 
 
 Before switching SolveStack's backend, compare the legacy roster against the intended central access list. Create accounts and grants using the central SolveStack Admins screen. Provision credentials for new accounts through your existing secure channel. Verify affected administrators can access the central portal before retiring the legacy sign-in. The portal does not copy legacy password hashes. Give users who need only SolveStack a product grant.
 
+## Other admins
+
+A super admin can give other people access to any product from the Admins page of Admin Controller. All routes need a super-admin session.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /admins` | List the non-super admins with their access |
+| `POST /admins` | Create an account from `email`, `password` (12 to 72 bytes) and `access`. An email already in use is 409 |
+| `PATCH /admins/:id` | Change any of `access`, `disabled` or `password`. Disabling or a new password ends that person's sessions |
+| `DELETE /admins/:id` | Delete the account and its sessions |
+
+`access` is `{ "<product>": { "write": true, "pages": ["..."] } }`; `pages: null` means every page. Grants made before this existed have every page and may edit. A view-only grant gets a token with `<product>:read` only, and a limited grant also carries a `pages` claim.
+
+What is enforced where: every product API enforces the product and view or edit. Page limits are enforced on the server only by this server's own Portfolio routes (`requirePage`). For the other products, Admin Controller hides and blocks the pages, but an admin's token can still call that product's whole API. Edit access to a product is full control of its API.
+
 ## GPA/CGPA calculator
 
 Give the GPA backend the same public PEM and issuer as `SUPER_ADMIN_JWT_PUBLIC_KEY` and `SUPER_ADMIN_JWT_ISSUER`. Only a central super admin can obtain a `gpa-cgpa` token. The GPA backend keeps accepting its own admin logins until they are retired.

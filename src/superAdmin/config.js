@@ -12,12 +12,12 @@ function normalizePem(raw) {
   return `-----BEGIN ${m[1]}-----\n${(body.match(/.{1,64}/g) ?? []).join('\n')}\n-----END ${m[1]}-----\n`;
 }
 
-// Products that may be issued a token. Only PRODUCT has delegated admin grants;
-// the others are reachable by a super admin alone.
+// Products that may be issued a token. A super admin reaches all of them; a product
+// admin reaches the ones granted to them. PRODUCT also keeps its own admin routes.
 const PRODUCTS = Object.freeze([PRODUCT, "gpa-cgpa", "nammakadai", "portfolio", "pathfinder", "rental", "numetry", "deployment-maintainer", "daymark"]);
 const SUPER_ADMIN = "super_admin";
 const PRODUCT_ADMIN = "product_admin";
-const permissionsFor = (product) => [`${product}:read`, `${product}:write`];
+const permissionsFor = (product, write = true) => write ? [`${product}:read`, `${product}:write`] : [`${product}:read`];
 const COOKIE = "super_admin_session";
 const SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
 const TOKEN_LIFETIME_SECONDS = 300;
